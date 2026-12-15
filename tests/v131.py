@@ -45,11 +45,11 @@ with sync_playwright() as p:
     L, I = f"__fd.LEVELS[{i}]", f"__fd.LEVELS[{i}].pb.internals"
     vis = lambda: page.evaluate(f"{L}.bodies.map((b) => [b.parkIdx, b.mesh.visible])")
     v0 = vis()
-    check("six basketballs, made in the same order on every device (College Park's three, then the Senior Center's)", [a for a, _ in v0] == [1, 1, 1, 2, 2, 2], v0)
+    check("six basketballs, made in the same order on every device (College Park's three, then the Senior Center's; then its volleyballs and baseballs, v134)", [a for a, _ in v0][:6] == [1, 1, 1, 2, 2, 2] and all(a == 2 for a, _ in v0[6:]), v0)
     check("at Sunny Courts, none are out", not any(v for _, v in v0), v0)
     page.evaluate(f"{I}.setPark(1)"); page.wait_for_timeout(500)
     v1 = vis()
-    check("at College Park, its three are out", [v for _, v in v1] == [True, True, True, False, False, False], v1)
+    check("at College Park, its three are out", [v for _, v in v1] == [True, True, True] + [False] * (len(v1) - 3), v1)
 
     # shots from 4 m and 6 m with about the right power go in; far too much misses
     # (from about 3.6 m and 5.8 m: the right power, a little over, a little under)
@@ -80,7 +80,7 @@ with sync_playwright() as p:
     check("you can pick a ball up (E)", held)
     page.evaluate(f"{I}.setPark(2)"); page.wait_for_timeout(500)
     v2 = vis()
-    check("at the Senior Center, its three are out (and College Park's are put away)", [v for _, v in v2] == [False, False, False, True, True, True], v2)
+    check("at the Senior Center, its three are out (and College Park's are put away)", [v for _, v in v2] == [False, False, False] + [True] * (len(v2) - 3), v2)
     good2 = page.evaluate(SHOOT, [0, *(page.evaluate(f"(() => {{ const H = {I}.PARKS[2].hoopsW[0]; return [H.rim.x + Math.sign(24 - H.rim.x) * 4, H.rim.z]; }})()")), -1, 2600])
     print("  a Senior Center shot:", good2)
     check("the Senior Center's hoops work too", good2["made"] == 1, good2)

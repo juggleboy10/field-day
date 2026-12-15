@@ -379,7 +379,7 @@ window.addEventListener('error', function (e) {
   const FWD = new V3(0, 0, -1);
   const GRAVITY = 9.8;
   // which build this is (shown on the start screen and on the VR watch, so you can tell a fresh copy from a stale one)
-  const VERSION = 133;
+  const VERSION = 134;
   const PLAYER_COLORS = [
     { hex: '#4fc3f7', label: 'Sky blue' },
     { hex: '#ff5c8a', label: 'Pink' },
@@ -4235,7 +4235,7 @@ window.addEventListener('error', function (e) {
           if (on && !o[id]) { o[id] = id === 'bear' ? makeBear() : makeRobot(); scene.add(o[id].g); }
           if (!o[id]) continue;
           o[id].g.visible = on;
-          if (on) follow(o[id], rec.cur.h.pos, ry, side, dt, now, 0); else o[id].placed = false;
+          if (on) follow(o[id], rec.cur.h.pos, ry, side, dt, now, rec.fy || 0); else o[id].placed = false;   // (rec.fy: their jump)
         }
         if (show && bit(m, 'crown') && Math.random() < dt * 10) { const a = Math.random() * Math.PI * 2, h = rec.cur.h.pos; spark(_b.set(h.x + Math.cos(a) * 0.4, h.y - Math.random() * 1.1, h.z + Math.sin(a) * 0.4), new V3(0, 0.25, 0), 0.9, 0xffd23f, 0.12); }
       }
@@ -20466,6 +20466,10 @@ window.addEventListener('error', function (e) {
       {
         id: 'senior', name: 'Senior Center', natural: 2, court: [0x2e5cb4, 0x3868c0], bounds: { minX: -150, maxX: 105, minZ: -105, maxZ: 100 },
         ballSlots: [[22, -32], [26, -34], [24, -30]],
+        // free play (see pickleball.js): volleyballs on the two sand courts (each court's middle, under its net), and
+        // batting at the diamond: home plate and the way to second base, as buildSenior draws them (X0 - 16, X0 - 46)
+        vball: [[-27, -8], [-27, 8]],
+        field: { home: [-57, -18], dirA: -Math.PI * 0.75 },
         env: {
           sky: skyTexture([[0, '#3a82d8'], [0.45, '#78b2ea'], [0.8, '#c8e0f2'], [1, '#eef2f2']]),
           bg: 0xa8d0f0, fog: [0xc4dcee, 80, 240], hemi: [0xf0f4ff, 0x6a7a4a, 0.75],
@@ -20489,7 +20493,7 @@ window.addEventListener('error', function (e) {
     const G = L.group;
     const rand = mulberry32(4114);
     const HL = 6.705, HW = 3.05, NET_H = 0.88, KITCH = 2.13, BR = 0.037;   // half length (x), half width (z)
-    const GRAV = 9.8, DRAG = 0.085, WIN = 11, MAG = 0.5;   // (a holey plastic ball: quick off the paddle, then it dies)   // MAG: how hard spin bends the ball (Magnus)
+    const GRAV = 9.8, DRAG = 0.085, WIN = 11, MAG = 0.5, READY_MS = 3000;   // (a holey plastic ball: quick off the paddle, then it dies)   // MAG: how hard spin bends the ball (Magnus)
     const SIDE_AIR = 0.4, SIDE_KICK = 2.1, TOP_AIR = 0.85;   // spin only bends it a little in the air; it mostly shows when it bounces
     const R = { minX: -11, maxX: 11, minZ: -7, maxZ: 7 };      // the court's fence: the ball, a thrown paddle and the bots stay inside
     L.bounds = { ...R };                                          // where you can walk: the park round it (set by the park)
@@ -20600,7 +20604,7 @@ window.addEventListener('error', function (e) {
       if (!quiet) { showToast(`Park: ${P.name} (${SEASONS[curSeason()].name.toLowerCase()})`); sfx('chime', 0.5); forcePresence(); }
     }
     // ---------------------------------------------------------------- the wind (College Park and the Senior Center)
-    // On or off by the fence. On, a breeze from one direction (picked when it's turned on), 1 to 3.5 m/s, gusting; the
+    // On or off by the fence. On, a breeze from one direction (picked when it's turned on), 0.8 to 3 m/s, gusting; the
     // windsock on the court's north-west corner shows which way and how hard, and falling snow drifts with it.
     let windOn = false, windDir = 0;
     const WIND = new V3();
@@ -20608,7 +20612,7 @@ window.addEventListener('error', function (e) {
     function windNow() {
       if (!windHere()) return null;
       const t = performance.now() / 1000;
-      const sp = clamp(2.1 + 0.9 * Math.sin(t * 0.37) + 0.6 * Math.sin(t * 1.31 + 1.7) + 0.3 * Math.sin(t * 2.9), 1, 3.6);
+      const sp = clamp(1.8 + 0.75 * Math.sin(t * 0.37) + 0.5 * Math.sin(t * 1.31 + 1.7) + 0.25 * Math.sin(t * 2.9), 0.8, 3.0);
       const a = windDir + 0.22 * Math.sin(t * 0.21 + 0.4);
       return WIND.set(Math.sin(a) * sp, 0, Math.cos(a) * sp);    // (the way it blows toward)
     }
@@ -20651,9 +20655,36 @@ window.addEventListener('error', function (e) {
     }).tex;
     const bbGeo = new THREE.SphereGeometry(BB_R, 20, 14);
     let hoopsMade = 0;
+    L.drag = 0.004;     // (air slows a batted baseball: see bodies.js)
+    // a volleyball (white and blue and yellow panels) and a baseball (white, red stitches), for the Senior Center
+    const VB_R = 0.105, HB_R = 0.045;
+    const vbTex = canvasTexture(256, 128, (g) => {
+      g.fillStyle = '#f6f6f2'; g.fillRect(0, 0, 256, 128);
+      for (let k = 0; k < 6; k++) { g.fillStyle = ['#2a5ab0', '#ffd23f'][k % 2]; g.beginPath(); g.ellipse(k * 46 + 18, 64, 14, 70, 0.25, 0, Math.PI * 2); g.fill(); }
+      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 2; for (let y = 22; y < 128; y += 42) { g.beginPath(); g.moveTo(0, y); g.lineTo(256, y); g.stroke(); }
+    }).tex;
+    const hbTex = canvasTexture(128, 64, (g) => {
+      g.fillStyle = '#f4f2ea'; g.fillRect(0, 0, 128, 64);
+      g.strokeStyle = '#c8282a'; g.lineWidth = 2;
+      for (const off of [0, 64]) { g.beginPath(); for (let x = 0; x <= 64; x += 2) { const y = 32 + Math.sin((x / 64) * Math.PI * 2) * 18; if (x === 0) g.moveTo(off + x, y); else g.lineTo(off + x, y); } g.stroke(); }
+    }).tex;
+    const vbGeo = new THREE.SphereGeometry(VB_R, 18, 12), hbGeo = new THREE.SphereGeometry(HB_R, 12, 9);
+    // the diamond's own frame: home plate at the origin, the mound up -z (as in Sandlot Baseball), in the park's
+    // coordinates (fieldAt) or the world's (with the park slid over for the court you're on: fieldW)
+    const fieldAng = (P) => P.field.dirA + Math.PI;
+    function fieldAt(P, f, side) { const a = fieldAng(P); return [P.field.home[0] - Math.sin(a) * f + Math.cos(a) * side, P.field.home[1] - Math.cos(a) * f - Math.sin(a) * side]; }
+    function fieldW(P, lx, ly, lz, out) {
+      const a = fieldAng(P), gx = P.group ? P.group.position.x : 0, gz = P.group ? P.group.position.z : 0;
+      return out.set(P.field.home[0] + gx + Math.cos(a) * lx + Math.sin(a) * lz, ly, P.field.home[1] + gz - Math.sin(a) * lx + Math.cos(a) * lz);
+    }
     // every park's balls, made up front in the same order on every device (so they match when shared); the park's
     // offset is added when its court is placed
-    PARKS.forEach((P, pi) => { if (P.ballSlots) P.balls = P.ballSlots.map(([x, z]) => { const b = makeBody(L, { geo: bbGeo, tex: bbTex, r: BB_R, slot: new V3(x, BB_R + 0.002, z) }); b.parkIdx = pi; return b; }); });
+    PARKS.forEach((P, pi) => {
+      if (P.ballSlots) P.balls = P.ballSlots.map(([x, z]) => { const b = makeBody(L, { geo: bbGeo, tex: bbTex, r: BB_R, slot: new V3(x, BB_R + 0.002, z) }); b.parkIdx = pi; b.kind = 'bb'; return b; });
+      // (the Senior Center's volleyballs and baseballs: after its basketballs, in the same order everywhere)
+      if (P.vball) for (const [x, z] of P.vball) for (const dx of [-1.5, 1.5]) { const b = makeBody(L, { geo: vbGeo, tex: vbTex, r: VB_R, slot: new V3(x + dx, VB_R + 0.002, z + 2.5) }); b.parkIdx = pi; b.kind = 'vb'; b.gs = 0.72; b.ad = 0.22; P.balls.push(b); }
+      if (P.field) for (let i = 0; i < 6; i++) { const [x, z] = fieldAt(P, 18.4 - 1.2, 1.4 + (i % 3) * 0.22 - 0.22), b = makeBody(L, { geo: hbGeo, tex: hbTex, r: HB_R, slot: new V3(x, HB_R + 0.002, z + (i < 3 ? 0 : 0.2)) }); b.parkIdx = pi; b.kind = 'base'; P.balls.push(b); }
+    });
     // only the park you're in has its balls out
     function showBalls() {
       PARKS.forEach((Q, qi) => { if (Q.balls) for (const b of Q.balls) { const on = qi === park; b.mesh.visible = on; b.shadow.visible = on; if (!on && !b.held) { b.sleeping = true; b.vel.set(0, 0, 0); } } });
@@ -20668,8 +20699,9 @@ window.addEventListener('error', function (e) {
     L.canGrab = L.canTarget;
     const _rimPt = new V3();
     L.collide = (b) => {
-      let support = groundBounce(b, 0.72, 0.97, 'floor');
       const P = PARKS[park], B = L.bounds;
+      if (b.kind === 'vb' || b.kind === 'base') return freeCollide(b, P, B);
+      let support = groundBounce(b, 0.72, 0.97, 'floor');
       if (b.pos.x < B.minX) { b.pos.x = B.minX; b.vel.x = Math.abs(b.vel.x) * 0.4; } if (b.pos.x > B.maxX) { b.pos.x = B.maxX; b.vel.x = -Math.abs(b.vel.x) * 0.4; }
       if (b.pos.z < B.minZ) { b.pos.z = B.minZ; b.vel.z = Math.abs(b.vel.z) * 0.4; } if (b.pos.z > B.maxZ) { b.pos.z = B.maxZ; b.vel.z = -Math.abs(b.vel.z) * 0.4; }
       if (P.hoopsW) for (const H of P.hoopsW) {
@@ -20681,8 +20713,9 @@ window.addEventListener('error', function (e) {
       }
       return support;
     };
-    L.onBodyFrame = (b) => {
+    L.onBodyFrame = (b, dt, now) => {
       const P = PARKS[park];
+      if (b.kind === 'vb' || b.kind === 'base') { freeFrame(b, P, dt, now); return; }
       if (b.scored || b.held || b.owner !== state.myPeer || !P.hoopsW || b.parkIdx !== park) return;
       for (const H of P.hoopsW) {
         if (!(b.prev.y >= H.rim.y && b.pos.y < H.rim.y && b.vel.y < 0)) continue;
@@ -20701,7 +20734,7 @@ window.addEventListener('error', function (e) {
     const _tv = new V3(), _hq = new Q4();
     L.throwOverride = (b, c) => {
       const P = PARKS[park];
-      if (b.parkIdx !== park || !P.hoopsW) return null;
+      if (b.parkIdx !== park || !P.hoopsW || b.kind !== 'bb') return null;
       camera.getWorldQuaternion(_hq); _tv.set(0, 0, -1).applyQuaternion(_hq);
       let best = null, ba = 0.45;
       for (const H of P.hoopsW) {
@@ -20720,6 +20753,252 @@ window.addEventListener('error', function (e) {
       b.throwFrom.copy(b.pos);
       return new V3(ux * cs * sp, Math.sin(th) * sp, uz * cs * sp);
     };
+
+    // ---------------------------------------------------------------- free play at the Senior Center
+    // Volleyball on the sand courts: pick a ball up and serve it over (throw it), then keep it going. In VR your hands
+    // are your hands: bump it up, set it, swing down to spike. In a browser, walk under a falling ball and you'll bump
+    // it on toward where you're looking (hold Space as it comes to spike it). The net is solid; a count of touches in a
+    // row floats up, back to nothing when it hits the sand.
+    // Batting at the diamond: grab a bat from the rack by home plate and stand by the plate; the machine on the mound
+    // pitches every few seconds (3 beeps, then the pitch). In VR, swing; in a browser, Space swings (it finds the
+    // height). How far each hit goes floats up where it lands; over the outfield fence is a home run.
+    const SENIOR = PARKS.findIndex((P) => P.field);
+    const SP = SENIOR >= 0 ? PARKS[SENIOR] : null;
+    const NET_TOP = 2.43, NET_BOT = 1.45, NET_HALF = 4.6, FENCE_D = 82, BACKSTOP_D = 7;
+    const _fw = new V3(), _fw2 = new V3();
+    // where the nets are now (the park slides with the court you're on)
+    const netsW = (P) => (P.vball || []).map(([x, z]) => [x + P.group.position.x, z + P.group.position.z]);
+    // home plate, in the world
+    const homeW = (P, out) => fieldW(P, 0, 0, 0, out);
+    function freeCollide(b, P, B) {
+      const vb = b.kind === 'vb';
+      // sand soaks a volleyball up; a baseball skips on the grass
+      const support = groundBounce(b, vb ? 0.35 : 0.45, vb ? 0.6 : 0.8, vb ? 'floor' : 'grass');
+      if (b.pos.x < B.minX) { b.pos.x = B.minX; b.vel.x = Math.abs(b.vel.x) * 0.3; } if (b.pos.x > B.maxX) { b.pos.x = B.maxX; b.vel.x = -Math.abs(b.vel.x) * 0.3; }
+      if (b.pos.z < B.minZ) { b.pos.z = B.minZ; b.vel.z = Math.abs(b.vel.z) * 0.3; } if (b.pos.z > B.maxZ) { b.pos.z = B.maxZ; b.vel.z = -Math.abs(b.vel.z) * 0.3; }
+      if (b.parkIdx !== park || !P.group) return support;
+      if (vb) {
+        // the net: a soft wall across the court, from about 1.45 m up to the tape at 2.43
+        for (const [nx, nz] of netsW(P)) {
+          if (Math.abs(b.pos.x - nx) > NET_HALF || b.pos.y < NET_BOT - b.r || b.pos.y > NET_TOP + b.r) continue;
+          const was = b.prev.z - nz, now = b.pos.z - nz;
+          if (Math.abs(now) < b.r || Math.sign(was) !== Math.sign(now)) {
+            const sd = Math.sign(was) || 1;
+            // over the tape by a whisker: it rolls over (a let cord); into the net: it drops
+            if (b.pos.y > NET_TOP - 0.03 && b.vel.y > -1) { b.vel.y = Math.max(b.vel.y, 0.6); b.vel.z *= 0.6; continue; }
+            b.pos.z = nz + sd * (b.r + 0.002); b.vel.z = -b.vel.z * 0.15; b.vel.x *= 0.5; b.vel.y *= 0.5;
+            if (Math.abs(b.vel.z) > 0.3) sfx('net', 0.3);
+          }
+        }
+      } else {
+        // the outfield fence (1.4 m, out at 82 m between the foul lines) and the backstop behind home (5 m, at 7 m)
+        const h = homeW(P, _fw), dx = b.pos.x - h.x, dz = b.pos.z - h.z, d = Math.hypot(dx, dz), d0 = Math.hypot(b.prev.x - h.x, b.prev.z - h.z);
+        const a = fieldAng(P), fx = -Math.sin(a), fz = -Math.cos(a);             // (out toward the mound and second)
+        const off = Math.acos(clamp((dx * fx + dz * fz) / (d || 1), -1, 1));
+        const wall = (R, H) => { if (b.pos.y > H) return; const ux = dx / d, uz = dz / d, vn = b.vel.x * ux + b.vel.z * uz; b.pos.x = h.x + ux * (d0 < R ? R - 0.05 : R + 0.05); b.pos.z = h.z + uz * (d0 < R ? R - 0.05 : R + 0.05); b.vel.x -= 1.3 * vn * ux; b.vel.z -= 1.3 * vn * uz; sfx('net', 0.3); };
+        if (off <= Math.PI / 4 + 0.01 && (d0 < FENCE_D) !== (d < FENCE_D)) wall(FENCE_D, 1.4);
+        if (off > Math.PI - 0.8 && (d0 < BACKSTOP_D) !== (d < BACKSTOP_D)) wall(BACKSTOP_D, 5);
+      }
+      return support;
+    }
+    // what each ball's been up to: volleyball touches in a row, a batted ball's first landing and home run
+    function freeFrame(b, P, dt, now) {
+      if (b.held || b.owner !== state.myPeer || b.parkIdx !== park) return;
+      const D = b.data;
+      if (b.kind === 'vb') {
+        if (b.pos.y <= b.r + 0.01 && D.touches) { D.touches = 0; }
+        return;
+      }
+      if (!D.batted || D.landed) return;
+      const h = homeW(P, _fw), d = Math.hypot(b.pos.x - h.x, b.pos.z - h.z);
+      const a = fieldAng(P), fx = -Math.sin(a), fz = -Math.cos(a);
+      const fairNow = Math.acos(clamp(((b.pos.x - h.x) * fx + (b.pos.z - h.z) * fz) / (d || 1), -1, 1)) <= Math.PI / 4 + 0.01;
+      if (!D.hr && fairNow && d > FENCE_D && b.pos.y > 1.4) {
+        D.hr = true; hrs += 1;
+        spawnFloat('Home run!', b.pos.clone().setY(Math.max(3, b.pos.y)));
+        showToast(`Home run! ${Math.round(d)} m and still going`, { vr: false }); sfx('chime', 0.9);
+        if (state.mode === 'vr') for (const sd of SIDES) haptic(vrHands[sd], 0.6, 90);
+      }
+      if (b.pos.y <= b.r + 0.02) {
+        D.landed = true;
+        const ft = Math.round(d);
+        if (!D.hr && d > 8) { spawnFloat(fairNow ? `${ft} m` : `Foul, ${ft} m`, new V3(b.pos.x, 1.6, b.pos.z)); if (fairNow && ft > longest) { longest = ft; if (ft > 30) showToast(`${ft} m: your longest hit here`, { vr: false }); } }
+      }
+    }
+    let hrs = 0, longest = 0;
+
+    // hands on a volleyball (VR): a hand moving into it sends it on, the way you'd bump, set or spike
+    const handPrev = { left: new V3(), right: new V3() }, handOk = { left: false, right: false }, _hv = new V3();
+    function vbTouch(b, vel, now) {
+      b.v += 1; b.owner = state.myPeer; b.sleeping = false; b.restT = 0; b.idleT = 0; b.cool = now + 220;
+      b.vel.copy(vel); if (b.vel.length() > 22) b.vel.setLength(22);
+      b.throwFrom.copy(b.pos); b.scored = false;
+      const n = (b.data.touches || 0) + 1; b.data = { touches: n };
+      sfx('thump', 0.6);
+      if (n >= 2) spawnFloat(`${n}`, b.pos.clone().setY(b.pos.y + 0.4));
+      if (n > bestTouches) { bestTouches = n; if (n >= 5) RECORDS.add(L, 'vball', n); }
+      forcePresence();
+    }
+    let bestTouches = 0;
+    function vbHands(dt, now) {
+      if (!SP || park !== SENIOR || state.mode !== 'vr') { handOk.left = handOk.right = false; return; }
+      for (const sd of SIDES) {
+        const mh = myHands[sd];
+        if (!mh.ok || vrHands[sd].holding) { handOk[sd] = false; continue; }
+        if (handOk[sd] && dt > 0) {
+          _hv.subVectors(mh.pos, handPrev[sd]).divideScalar(Math.max(dt, 1 / 120));
+          for (const b of SP.balls) {
+            if (b.kind !== 'vb' || b.held || now < b.cool) continue;
+            const d = b.pos.distanceTo(mh.pos);
+            if (d > b.r + 0.1) continue;
+            const rel = _fw2.subVectors(_hv, b.vel), toward = rel.dot(_fw.subVectors(b.pos, mh.pos).normalize());
+            if (toward < 0.6 && _hv.length() < 0.6) continue;
+            // a bump or set lifts it; a hard downward swing (a spike) keeps its pace and goes down
+            const out = _hv.clone().multiplyScalar(1.25);
+            if (_hv.y > -2.2) out.y = Math.max(out.y, 3.2 + _hv.length() * 0.35);
+            vbTouch(b, out, now);
+            haptic(vrHands[sd], 0.5, 30);
+          }
+        }
+        handPrev[sd].copy(mh.pos); handOk[sd] = true;
+      }
+    }
+    // a browser: walk under a falling volleyball and you play it on, toward where you look (Space held: a spike)
+    function vbDesk(now) {
+      if (!SP || park !== SENIOR || state.mode !== 'flat' || state.held) return;
+      camera.getWorldQuaternion(_hq); _tv.set(0, 0, -1).applyQuaternion(_hq);
+      const hl = Math.hypot(_tv.x, _tv.z) || 1, ux = _tv.x / hl, uz = _tv.z / hl;
+      for (const b of SP.balls) {
+        if (b.kind !== 'vb' || b.held || now < b.cool || b.vel.y > 0.5) continue;
+        const hy = b.pos.y - dolly.position.y;
+        if (Math.hypot(b.pos.x - myHead.pos.x, b.pos.z - myHead.pos.z) > 0.9 || hy < 0.5 || hy > 2.7) continue;
+        const spike = !!state.keys.Space && hy > 1.6;
+        // a bump goes up about 4 m and on about 6; a spike goes down hard, about 7 m on
+        const v = spike ? new V3(ux * 11, -3.5, uz * 11) : new V3(ux * 3.6, 7.2, uz * 3.6);
+        vbTouch(b, v, now);
+      }
+    }
+
+    // the bat rack by home plate, and the pitching machine on the mound (built when you first go to the park)
+    const FIELD = new THREE.Group(); FIELD.visible = false; G.add(FIELD);
+    const bats = [];
+    const machine = { next: 0, beeps: 0, lights: [] };
+    if (SP) {
+      const leg = lam(0x3a3c40);
+      // the rack: a crossbar on two legs, a little to the side of the plate
+      addBox(FIELD, 1.1, 0.06, 0.1, leg, -2.9, 1.0, 1.3); addBox(FIELD, 1.1, 0.12, 0.3, lam(0x7a5433), -2.9, 0.06, 1.3);
+      for (const sx of [-0.55, 0.55]) addBox(FIELD, 0.06, 1.02, 0.06, leg, -2.9 + sx, 0.51, 1.3);
+      // the machine: a squat box with a wheel and three lights, on the mound
+      addBox(FIELD, 0.7, 0.9, 0.7, lam(0x2a4a8a), 0, 0.7, -18.4); addCyl(FIELD, 0.22, 0.22, 0.12, 14, lam(0x222222), 0, 1.25, -17.95);
+      for (let k = 0; k < 3; k++) { const m = addBox(FIELD, 0.12, 0.12, 0.04, lam(0x333333), -0.18 + k * 0.18, 1.0, -18.04); machine.lights.push(m); }
+      const plate = makePlate(FIELD, 'Pitching machine', 1.0, 0.18, new V3(0, 0.45, -18.04), 0, { size: 0.5, bg: '#ffd23f', fg: '#1b1932' });
+      const downQ = new Q4().setFromUnitVectors(FWD, new V3(0, -1, 0));
+      for (let i = 0; i < 2; i++) { const t = makeTool(L, new V3(0, -60, 0), downQ); t.parkIdx = SENIOR; t.rackLocal = new V3(-2.9 - 0.25 + i * 0.5, 0.97, 1.3); bats.push(t); }
+    }
+    const lightOn = lam(0xffb03a), lightGo = lam(0x8bff6a), lightOff = lam(0x333333);
+    // the rack and machine follow the park (and the court you're on); the bats wait off in the ground elsewhere
+    function placeField() {
+      if (!SP) return;
+      const on = park === SENIOR && !!SP.group;
+      FIELD.visible = on;
+      if (on) { const h = homeW(SP, _fw); FIELD.position.copy(h); FIELD.rotation.y = fieldAng(SP); }
+      FIELD.updateMatrixWorld(true);
+      for (const t of bats) {
+        if (on) t.rackPos.copy(t.rackLocal).applyMatrix4(FIELD.matrixWorld); else t.rackPos.set(0, -60, 0);
+        t.rackQuat.setFromUnitVectors(FWD, new V3(0, -1, 0));
+        t.g.visible = on || !!t.held;
+      }
+    }
+    const myBat = () => bats.find((t) => t.held && t.held.peer === state.myPeer);
+    // batting: me, with a bat, within a few steps of the plate
+    function amBatting() {
+      const t = myBat();
+      if (!t || park !== SENIOR) return false;
+      const h = homeW(SP, _fw);
+      return Math.hypot(myHead.pos.x - h.x, myHead.pos.z - h.z) < 3.2;
+    }
+    function firePitch() {
+      let pick = null, best = -1;
+      for (const b of SP.balls) {
+        if (b.kind !== 'base' || b.held || (b.owner && b.owner !== state.myPeer && !b.sleeping)) continue;
+        const sc = (b.sleeping ? 2 : 0) + (b.vel.lengthSq() < 0.25 ? 0.5 : 0) + (b.data.batted ? 0 : 0.2);
+        if (sc > best) { best = sc; pick = b; }
+      }
+      if (!pick) return;
+      const rel = fieldW(SP, 0, 1.45, -17.65, new V3()), tg = fieldW(SP, (rand() - 0.5) * 0.28, 0.8 + (rand() - 0.5) * 0.26, 0.15, new V3());
+      const T = tg.distanceTo(rel) / 19;
+      Object.assign(pick, { v: pick.v + 1, owner: state.myPeer, held: null, sleeping: false, restT: 0, idleT: 0, data: { pitched: true } });
+      pick.pos.copy(rel); pick.prev.copy(rel); pick.corr.set(0, 0, 0);
+      pick.vel.copy(tg).sub(rel).divideScalar(T); pick.vel.y += 0.5 * GRAVITY * T;
+      sfx('thump', 0.9 / (1 + rel.distanceTo(myHead.pos) * 0.05));
+      forcePresence();
+    }
+    function machineStep(now) {
+      if (!SP) return;
+      const lit = (n) => machine.lights.forEach((m, i) => { m.material = i < n ? (n === 3 ? lightGo : lightOn) : lightOff; });
+      if (!amBatting()) { machine.next = 0; machine.beeps = 0; lit(0); return; }
+      if (!machine.next) { machine.next = now + 2400; machine.beeps = 0; }
+      const left = machine.next - now, n = left < 1500 ? (left < 1000 ? (left < 500 ? 3 : 2) : 1) : 0;
+      lit(n);
+      if (n > machine.beeps) { machine.beeps = n; sfx(n === 3 ? 'beep2' : 'beep', 0.9); }
+      if (left <= 0) { firePitch(); machine.next = now + 3300; machine.beeps = 0; }
+    }
+    // a browser swing: a flat arc through the zone at the height of the pitch coming in (as in Sandlot Baseball)
+    const SW = { t0: 0, pivotY: 0.85, pivotX: -0.62, endDir: new V3() }, SWING_MS = 300;
+    const REST_DIR = new V3(-0.25, 0.85, 0.45).normalize(), REST_POS = new V3(-0.66, 1.05, 0.28);
+    const easeIO = (u) => (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2);
+    const _inv = new THREE.Matrix4(), _lp = new V3(), _lv = new V3(), _bp2 = new V3();
+    function batSwing(now) {
+      if (SW.t0 && now - SW.t0 < SWING_MS + 350) return;
+      _inv.copy(FIELD.matrixWorld).invert();
+      const rot = new Q4().setFromRotationMatrix(_inv);
+      let ball = null;
+      for (const b of SP.balls) {
+        if (b.kind !== 'base' || b.held) continue;
+        _lp.copy(b.pos).applyMatrix4(_inv); _lv.copy(b.vel).applyQuaternion(rot);
+        if (_lv.z < 3 || _lp.z > 0.8 || _lp.z < -19) continue;
+        if (!ball || _lp.z > ball.p.z) ball = { p: _lp.clone(), v: _lv.clone() };
+      }
+      let pivotY = 0.85, pivotX = -0.62;
+      if (ball) {
+        const tc = (0.12 - ball.p.z) / Math.max(ball.v.z, 1);
+        pivotX = clamp(ball.p.x + ball.v.x * tc - 0.62, -0.95, -0.45);
+        let bestPerp = 0.2;
+        const dur = SWING_MS / 1000;
+        for (let k = 1; k <= 60; k++) {
+          const t = (k / 60) * dur, phi = lerp(-0.2, Math.PI + 0.3, easeIO(t / dur)), dx = Math.sin(phi), dz = Math.cos(phi);
+          _bp2.copy(ball.p).addScaledVector(ball.v, t); _bp2.y -= 0.5 * GRAVITY * t * t;
+          const rx = _bp2.x - pivotX, rz = _bp2.z - 0.12, proj = rx * dx + rz * dz;
+          if (proj < BAT.zone0 || proj > BAT.tip) continue;
+          const perp = Math.hypot(rx - proj * dx, rz - proj * dz);
+          if (perp < bestPerp) { bestPerp = perp; pivotY = _bp2.y; }
+        }
+        if (bestPerp >= 0.2) { const t = (0.12 - ball.p.z) / ball.v.z; pivotY = ball.p.y + ball.v.y * t - 0.5 * GRAVITY * t * t; }
+      }
+      SW.pivotY = clamp(pivotY + 0.012 - rand() * 0.042, 0.3, 1.5); SW.pivotX = pivotX; SW.t0 = now;
+      sfx('whoosh', 0.8);
+    }
+    const _d3 = new V3(), _p3 = new V3(), _fq = new Q4(), _sq = new Q4();
+    function batHand(t, mh, now) {
+      const u = SW.t0 ? (now - SW.t0) / SWING_MS : 99;
+      t.noHit = !(u < 1);
+      if (u < 1) { const phi = lerp(-0.2, Math.PI + 0.3, easeIO(u)); _d3.set(Math.sin(phi), 0, Math.cos(phi)); _p3.set(SW.pivotX, SW.pivotY, 0.12); SW.endDir.copy(_d3); }
+      else if (u < 1 + 350 / SWING_MS) { const k = (u - 1) * SWING_MS / 350; _d3.copy(SW.endDir).lerp(REST_DIR, k).normalize(); _p3.set(SW.pivotX, SW.pivotY, 0.12).lerp(REST_POS, k); }
+      else if (amBatting()) { _d3.copy(REST_DIR); _p3.copy(REST_POS); }
+      else return false;     // (away from the plate, it's carried like anything else)
+      FIELD.getWorldQuaternion(_fq);
+      mh.pos.copy(_p3).applyMatrix4(FIELD.matrixWorld);
+      mh.quat.copy(_fq).multiply(_sq.setFromUnitVectors(FWD, _d3));
+      mh.ok = true;
+      return true;
+    }
+    // a browser picks a bat up and steps into the box, facing the mound
+    function toBox() {
+      if (state.mode !== 'flat') return;
+      const p = fieldW(SP, -0.75, 0, 1.4, new V3());
+      dolly.position.x += p.x - myHead.pos.x; dolly.position.z += p.z - myHead.pos.z;
+      state.yaw = fieldAng(SP) - 0.03; state.pitch = -0.04; SW.t0 = 0; state.hudDirty = true;
+    }
     // which of the park's courts you play on: the park slides so that court sits where the game is (the game's court,
     // racks, scoreboard and buttons don't move), and that court's own drawing hides under it
     function placeCourt() {
@@ -20728,6 +21007,7 @@ window.addEventListener('error', function (e) {
       P.group.position.set(-ox, 0, -oz);
       if (P.balls) for (const b of P.balls) { b.slot.x += dx; b.slot.z += dz; if (!b.held) { b.pos.x += dx; b.pos.z += dz; b.prev.copy(b.pos); b.mesh.position.copy(b.pos); } }
       hoopsWorld(P);
+      placeField();
       if (P.courtGroups) P.courtGroups.forEach((g, j) => { g.visible = j !== k; });
       const B = P.bounds || R;
       Object.assign(L.bounds, B === R ? R : { minX: B.minX - ox, maxX: B.maxX - ox, minZ: B.minZ - oz, maxZ: B.maxZ - oz });   // (you can leave the court and look round)
@@ -20758,6 +21038,8 @@ window.addEventListener('error', function (e) {
 
     // the singles / doubles switch, on a stand by the net post on the bench side, and the park switch beside it
     makeButton(L, new V3(0, 1.0, HW + 0.9), 0xffd23f, 'Singles / Doubles', () => setDoubles(!PB.dbl), { faceYaw: 0 });
+    // and New game beside it: 0-0, and with friends a 3, 2, 1 before the first serve
+    makeButton(L, new V3(1.0, 1.0, HW + 0.9), 0x8bff6a, 'New game', () => newGamePress(), { faceYaw: 0 });
     // the park and the seasons: further back, by the fence on the bench side, out of the way of play
     makeButton(L, new V3(-2.2, 1.0, R.maxZ - 1.6), 0x8bd450, 'Change park', () => nextPark(), { faceYaw: Math.PI });
     makeButton(L, new V3(-3.2, 1.0, R.maxZ - 1.6), 0x4fc3f7, 'Change court', () => nextCourt(), { faceYaw: Math.PI });
@@ -20782,7 +21064,7 @@ window.addEventListener('error', function (e) {
       g.fillStyle = '#ffd23f'; g.font = `800 54px ${DISPLAY}`; g.fillText('Pickleball', 36, 72);
       let y = 116;
       for (const [h, b] of [
-        ['Play', 'Grab a paddle from a rack. Singles or doubles: switch at the post by the net, or grab a doubles partner paddle (the far racks). Bots fill open spots.'],
+        ['Play', 'Grab a paddle from a rack. Two friends: one at each end for 1 on 1. Singles or doubles and New game are at the post by the net. Bots fill open spots.'],
         ['Serve', 'Underhand, into the box diagonally across, past the kitchen line. Right side when your score is even.'],
         ['Rules', 'The return of serve and the shot after it must bounce. No volleys from the kitchen (the lighter zone by the net). First to 11, win by 2.'],
         ['Browser', 'WASD to move, hold Space to hit as the ball comes, look where you want it to go. E puts the paddle back.'],
@@ -20793,7 +21075,7 @@ window.addEventListener('error', function (e) {
       sign.tex.needsUpdate = true;
     })();
     makeKiosk(L, R.maxX - 1.2, R.maxZ - 1.2, -Math.PI * 0.75);
-    RECORDS.def(L, [{ k: 'rally', label: 'Longest rally (hits)' }], { x: R.maxX - 3.0, z: R.maxZ - 0.9, yaw: Math.PI });   // (inside the fence, facing the court)
+    RECORDS.def(L, [{ k: 'rally', label: 'Longest rally (hits)' }, { k: 'vball', label: 'Volleyball: touches in a row' }], { x: R.maxX - 3.0, z: R.maxZ - 0.9, yaw: Math.PI });   // (inside the fence, facing the court)
 
     // ---------------------------------------------------------------- paddles and ball
     TOOL_MESH.pbpaddle = () => {
@@ -20873,7 +21155,7 @@ window.addEventListener('error', function (e) {
       mySide: -1, ver: 0, auth: '', b: { x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 },
       ph: 'idle', server: 0, lastHit: -1, need: -1, bounced: false, hits: 0, score: [0, 0], pointSeq: 0, deadT: 0, overT: 0, winner: -1,
       swingUntil: 0, swingFrom: 0, swingHeld: false, swingPow: 0, spinMode: 0, serveT: 0, serveVer: -1, botMask: 0,
-      mySlot: -1, dbl: false,
+      mySlot: -1, dbl: false, readyAt: 0, goSaid: true,
     };
     L.pb = PB;
     // (PB.bot: the first bot playing, for the tests and anything that wants "the" bot in singles)
@@ -20918,7 +21200,26 @@ window.addEventListener('error', function (e) {
 
     // ---------------------------------------------------------------- the rules (run by whoever has the ball)
     const oppKey = () => `${PB.dbl ? 'd' : 's'}:${humans().filter((p) => p !== state.myPeer).sort().join()}`;
-    function newGame() { Object.assign(PB, { score: [0, 0], server: rand() < 0.5 ? 0 : 1, overT: 0, winner: -1, opp: oppKey() }); startServe(); }
+    function newGame() {
+      Object.assign(PB, { score: [0, 0], server: rand() < 0.5 ? 0 : 1, overT: 0, winner: -1, opp: oppKey() });
+      // with friends on the court: 3, 2, 1 before the first serve, so everyone's ready (and knows who serves)
+      const people = humans().length > 1;
+      PB.readyAt = people ? performance.now() + READY_MS : 0; PB.goSaid = !people;
+      startServe();
+      if (people) readyToast();
+    }
+    function readyToast() { const sv = serverSlot(), mine = sv === PB.mySlot; showToast(`New game! ${mine ? 'You serve' : `${nameOfSlot(sv)} serves`} in 3 seconds. First to ${WIN}, win by 2`, { vr: true }); sfx('chime', 0.6); }
+    // starting over: the New game button by the net (or on the menu); in a game with people, the first press asks
+    let newArmT = 0;
+    function newGamePress() {
+      if (PB.mySlot < 0) { showToast('Grab a paddle from a rack first', { vr: true }); return; }
+      const now = performance.now();
+      if (peopleMatch() && now > newArmT) { newArmT = now + 3000; showToast('Press New game again to start over at 0-0 for everyone', { vr: true }); sfx('click', 0.5); return; }
+      newArmT = 0;
+      PB.ver += 20; newGame(); PB.opp = oppKey();
+      if (humans().length <= 1) showToast(`New game against the court bots. First to ${WIN}, win by 2`, { vr: true });
+      state.hudDirty = true; state.dirtyBoard = true; forcePresence();
+    }
     function startServe() {
       Object.assign(PB, { ph: 'serve', lastHit: -1, need: -1, bounced: false, hits: 0 });
       Object.assign(PB.b, { x: endX(PB.server) * 1.04, y: 0.75, z: serveZ(), vx: 0, vy: 0, vz: 0, wx: 0, wy: 0, wz: 0 });
@@ -21111,7 +21412,7 @@ window.addEventListener('error', function (e) {
       PB.ver += 1;
       forcePresence();
     }
-    const hittable = (side, slot) => (PB.ph === 'serve' ? side === PB.server && (slot === undefined || slot === serverSlot()) : PB.ph === 'rally' && PB.lastHit !== side && sideOfX(PB.b.x) === side);
+    const hittable = (side, slot) => (PB.ph === 'serve' && performance.now() < PB.readyAt ? false : PB.ph === 'serve' ? side === PB.server && (slot === undefined || slot === serverSlot()) : PB.ph === 'rally' && PB.lastHit !== side && sideOfX(PB.b.x) === side);
     // where to aim: a serve goes to the diagonal box; otherwise deep in the far court
     function target(side, wantX, wantZ) {
       const far = side === 0 ? 1 : -1;
@@ -21176,7 +21477,9 @@ window.addEventListener('error', function (e) {
       prevPC.copy(_pc); prevPN.copy(_pn);
     }
     // browser: the paddle reaches for a ball near you; holding Space keeps a short swing window open
-    L.deskHand = (side, mh) => {
+    L.deskHand = (side, mh, now) => {
+      const bt = myBat();
+      if (bt && bt.held.side === side && state.mode === 'flat') return batHand(bt, mh, now || performance.now());
       const t = paddles.find((x) => x.held && x.held.peer === state.myPeer && x.held.side === side);
       if (!t || state.mode !== 'flat') return false;
       const b = PB.b, near = Math.hypot(b.x - myHead.pos.x, b.z - myHead.pos.z) < 1.8 && b.y - dolly.position.y < 2.2 && PB.ph !== 'dead';
@@ -21188,7 +21491,7 @@ window.addEventListener('error', function (e) {
     };
     // hold Space (or the button) for a harder shot: a tap is a soft dink, about a second is a full drive
     const SPINS = ['No spin', 'Topspin', 'Backspin', 'Slice left', 'Slice right'];
-    L.deskSwing = (now) => { if (!myPaddle()) return; PB.swingFrom = now || performance.now(); PB.swingHeld = true; PB.swingUntil = Infinity; };
+    L.deskSwing = (now) => { if (myBat()) { if (amBatting()) batSwing(now || performance.now()); return; } if (!myPaddle()) return; PB.swingFrom = now || performance.now(); PB.swingHeld = true; PB.swingUntil = Infinity; };
     L.deskRelease = (now) => { if (!PB.swingHeld) return; PB.swingHeld = false; PB.swingPow = swingPower(now || performance.now()); PB.swingUntil = (now || performance.now()) + 450; };
     const swingPower = (now) => clamp((now - PB.swingFrom) / 900, 0, 1);
     function cycleSpin() { PB.spinMode = (PB.spinMode + 1) % SPINS.length; showToast(`Shot: ${SPINS[PB.spinMode].toLowerCase()}`); sfx('click', 0.6); state.hudDirty = true; }
@@ -21363,7 +21666,7 @@ window.addEventListener('error', function (e) {
       bt.x += bt.vx * dt; bt.z += bt.vz * dt;
       placeBot(bt, now, coming);
       if (!iAmAuth()) return;
-      if (PB.ph === 'serve' && serverSlot() === bt.sl) { if (now - PB.serveT > 1000) botHit(bt, true); return; }
+      if (PB.ph === 'serve' && serverSlot() === bt.sl) { if (now - PB.serveT > 1000 && now > PB.readyAt) botHit(bt, true); return; }
       if (!coming) { bt.decided = false; return; }
       const volleyOk = !!bt.vol && !PB.bounced && PB.hits >= 3 && Math.abs(bt.x) > KITCH + 0.05;
       if (!hittable(s) || (!PB.bounced && !volleyOk)) return;
@@ -21431,13 +21734,17 @@ window.addEventListener('error', function (e) {
         if (peopleMatch()) { showToast('They’re playing singles: finish the game, or switch to doubles at the post by the net'); return false; }
         PB.dbl = true; PB.ver += 20; PB.opp = ''; switched = true;   // (a big jump, so everyone's device takes it)
       }
+      const wasMatch = peopleMatch(), others = humans().filter((p) => p !== state.myPeer).length;
       PB.mySlot = sl; PB.mySide = sideOf(sl);
-      if (switched) { newGame(); PB.opp = oppKey(); showToast('Doubles! Two a side, bots in any open spot. First to 11, win by 2'); sfx('chime', 0.6); state.hudDirty = true; state.dirtyBoard = true; forcePresence(); return true; }
+      if (switched) { newGame(); PB.opp = oppKey(); if (humans().length <= 1) showToast('Doubles! Two a side, bots in any open spot. First to 11, win by 2'); sfx('chime', 0.6); state.hudDirty = true; state.dirtyBoard = true; forcePresence(); return true; }
       // picking your paddle back up (same players, game not finished) carries on where you left off
       const started = PB.score[0] + PB.score[1] > 0 || PB.ph === 'serve' || PB.ph === 'rally' || PB.ph === 'dead';
       if (started && PB.winner < 0 && PB.opp === oppKey()) {
         if (PB.ph === 'idle') startServe();
         showToast(`Back in the game: ${PB.score[PB.mySide]}–${PB.score[1 - PB.mySide]}`);
+      } else if (others && !wasMatch) {
+        // someone's here already (playing the bots, or waiting): a new game between us, from 0-0, after a 3, 2, 1
+        PB.ver += 20; newGame(); PB.opp = oppKey();
       } else {
         if (humans().length <= 1 || PB.ph === 'idle') newGame();
         PB.opp = oppKey();
@@ -21456,28 +21763,55 @@ window.addEventListener('error', function (e) {
       state.hudDirty = true; state.dirtyBoard = true;
       forcePresence();
     }
-    // a game going on with people at both ends (then singles/doubles waits until it's over)
-    const peopleMatch = () => { const a = slots(); return (a[0] || a[1]) && (a[2] || a[3]) && PB.ph !== 'idle' && PB.winner < 0; };
+    // a game going on with people at both ends, a point or more in (then singles/doubles waits: or press New game)
+    const peopleMatch = () => { const a = slots(); return !!((a[0] || a[1]) && (a[2] || a[3]) && PB.ph !== 'idle' && PB.winner < 0 && (PB.ph === 'rally' || PB.score[0] + PB.score[1] > 0)); };
     // singles or doubles: anyone can switch between games, or any time when it's just you and the bots
     function setDoubles(on) {
       if (on === PB.dbl) return;
-      if (peopleMatch()) { showToast('Finish this game first'); return; }
+      if (peopleMatch()) { showToast('Finish this game first, or press New game by the net and then switch', { vr: true }); return; }
       if (PB.mySlot < 0 && humans().length) { showToast(on ? 'Grab a paddle to join: the far racks are the doubles partners' : 'Only the players on the court can switch'); return; }
       PB.dbl = on; PB.ver += 20; PB.opp = '';
       // a doubles partner's spot doesn't exist in singles: put that paddle back
-      if (!on && PB.mySlot >= 0 && PB.mySlot % 2) { const sl = PB.mySlot - 1; putDown(myPaddle()); leaveCourt(); if (!slots()[sl]) showToast('Singles now: grab the paddle on the bench side to play'); }
+      if (!on && PB.mySlot >= 0 && PB.mySlot % 2) toSingles();
       if (PB.mySlot >= 0) newGame();
       showToast(on ? 'Doubles: two a side. Bots fill any open spot; friends can grab the paddles on the far side' : 'Singles: one a side');
       sfx('click', 0.7); state.hudDirty = true; state.dirtyBoard = true; forcePresence();
     }
     L.setDoubles = setDoubles;
+    // singles has one spot an end: from a doubles partner's spot, take my end's if it's free, or the other end's (so two
+    // friends on one side of a doubles game end up playing each other); no room, put the paddle back
+    function toSingles(theirs) {
+      const a = slots(), own = sideOf(PB.mySlot) * 2, other = 2 - own;
+      const sl = !a[own] ? own : !a[other] ? other : -1;
+      if (sl < 0) { putDown(myPaddle()); leaveCourt(); showToast(theirs ? 'They switched to singles, and both ends are taken' : 'Singles: both ends are taken', { vr: true }); return; }
+      moveTo(sl);
+      showToast(`Singles: you're at the ${sl === own ? 'same' : 'other'} end now${sl === other ? ', across the net' : ''}`, { vr: true });
+    }
+    // to a spot, paddle in hand: over to that end of the court, facing the net
+    function moveTo(sl) {
+      const s = sideOf(sl), flip = s !== PB.mySide;
+      PB.mySlot = sl; PB.mySide = s;
+      if (flip && state.mode === 'vr') {
+        // (turn the room round about where I stand: my head ends up where the turned room puts it)
+        const hx = myHead.pos.x, hz = myHead.pos.z;
+        dolly.rotation.y += Math.PI; myHead.pos.x = 2 * dolly.position.x - hx; myHead.pos.z = 2 * dolly.position.z - hz;
+      }
+      dolly.position.x += endX(s) * 1.08 - myHead.pos.x; dolly.position.z += homeZ(sl) - myHead.pos.z;
+      myHead.pos.x = endX(s) * 1.08; myHead.pos.z = homeZ(sl);
+      dolly.updateMatrixWorld(true);
+      if (state.mode !== 'vr') { state.yaw = s === 0 ? -Math.PI / 2 : Math.PI / 2; state.pitch = -0.15; }
+      state.hudDirty = true; state.dirtyBoard = true; forcePresence();
+    }
     function putDown(t) {
       if (!t) return;
       for (const s of SIDES) if (vrHands[s].holding && vrHands[s].holding.obj === t) vrHands[s].holding = null;
       if (state.held && state.held.obj === t) { state.held = null; state.hudDirty = true; }
       dropTool(t);
     }
-    L.onToolGrab = (t) => { if (t.kind === 'pbpaddle' && PB.mySlot !== t.pbSlot && !takeSlot(t.pbSlot)) putDown(t); };
+    L.onToolGrab = (t) => {
+      if (bats.includes(t)) { toBox(); showToast(state.mode === 'flat' ? 'Batting: the machine pitches after 3 beeps. Space to swing' : 'Batting: stand by the plate; the machine pitches after 3 beeps', { vr: true }); return; }
+      if (t.kind === 'pbpaddle' && PB.mySlot !== t.pbSlot && !takeSlot(t.pbSlot)) putDown(t);
+    };
     L.onUse = () => {
       if (state.mode !== 'flat') return false;
       if (PB.mySide >= 0) { putDown(myPaddle()); leaveCourt(); return true; }
@@ -21498,7 +21832,7 @@ window.addEventListener('error', function (e) {
     };
     // stay on your own half while you play; otherwise the whole park is yours to walk round (and quicker, to look round)
     const inGame = () => PB.mySide >= 0 && (PB.ph === 'serve' || PB.ph === 'rally' || PB.ph === 'dead');
-    Object.defineProperty(L, 'walkSpeed', { configurable: true, get: () => (inGame() ? (state.mode === 'vr' ? 2.6 : 3) : (state.mode === 'vr' ? 5 : 6.5)) });
+    Object.defineProperty(L, 'walkSpeed', { configurable: true, get: () => (inGame() ? (state.mode === 'vr' ? 2.6 : 3) : (state.mode === 'vr' ? 4.5 : 5.25)) });   // (about 1.75 times the in-game pace)
     L.clampPlayer = (p) => {
       const playing = inGame();
       if (!playing) { const B = L.bounds; return [clamp(p.x, B.minX + 0.4, B.maxX - 0.4) - p.x, clamp(p.z, B.minZ + 0.4, B.maxZ - 0.4) - p.z]; }
@@ -21510,6 +21844,8 @@ window.addEventListener('error', function (e) {
     L.attract = (now) => { const a = reduceMotion ? 0 : Math.sin(now * 0.0001) * 0.4; camera.position.set(Math.sin(a) * 9, 5, 9); camera.lookAt(0, 0.5, 0); };
     L.hintsFor = () => {
       if (PB.mySide >= 0 && state.mode === 'flat') return [['WASD', 'move'], ['Hold Space', 'power (too long goes out)'], ['Look', 'aim'], ['R', SPINS[PB.spinMode].toLowerCase()], ['Space + J', 'throw the paddle'], ['E', 'put the paddle back']];
+      if (myBat()) return [['Space', 'swing (stand by the plate)'], ['E', 'put the bat down']];
+      if (park === SENIOR) return [['WASD', 'move'], ['E', 'at a paddle rack to play'], ['Volleyball', 'walk under a ball to bump it'], ['Baseball', 'a bat from the rack at home plate']];
       return [['WASD', 'move'], ['Drag', 'look'], ['E', 'at a paddle rack to play'], ['Doubles', 'the far racks, or the switch by the net']];
     };
     L.onExit = () => { if (TH.on) throwReset(); putDown(myPaddle()); leaveCourt(); PB.swingHeld = false; if (powShown) { powShown = false; ui.power.hidden = true; } };
@@ -21524,6 +21860,8 @@ window.addEventListener('error', function (e) {
       const one = (sl) => { const p = slots()[sl]; return p ? (p === state.myPeer ? 'You' : (remotes.get(p) || {}).name || SIDE_NAME[sideOf(sl)]) : (botSlots().includes(sl) || PB.botMask & (1 << sl) ? BOT_NAMES[sl].split(' ')[1] : 'open'); };
       const who = (s) => (PB.dbl ? `${one(s * 2)} & ${one(s * 2 + 1)}` : one(s * 2));
       g.fillStyle = '#a8d8f8'; g.font = `400 26px ${BODY}`;
+      const cd = PB.ph === 'serve' ? Math.ceil((PB.readyAt - performance.now()) / 1000) : 0;
+      if (cd > 0) { g.fillStyle = '#8bff6a'; g.font = `700 28px ${BODY}`; g.fillText(`Get ready: ${nameOfSlot(serverSlot()) === 'you' ? 'your serve' : `${nameOfSlot(serverSlot())} serves`} in ${cd}`, 320, 192, 600); scoreC.tex.needsUpdate = true; return; }
       g.fillText(PB.ph === 'idle' ? 'Grab a paddle from a rack to play' : `${PB.server === 0 ? '\u25cf ' : ''}${who(0)}   vs   ${who(1)}${PB.server === 1 ? ' \u25cf' : ''}`, 320, 192, 600);
       scoreC.tex.needsUpdate = true;
     }
@@ -21572,6 +21910,7 @@ window.addEventListener('error', function (e) {
       botStep(dt, now);
       snowStep(dt, now);
       windStep(now);
+      vbHands(dt, now); vbDesk(now); machineStep(now);
       // throwing: jump + trigger on the paddle's hand in VR; J while holding Space in a browser
       {
         const t = myPaddle(); let combo = false;
@@ -21603,7 +21942,10 @@ window.addEventListener('error', function (e) {
       ballMesh.visible = PB.ph !== 'idle';
       if (ballMesh.visible) spinBall(Math.min(dt, 0.05));
       shadow.visible = ballMesh.visible; shadow.position.set(PB.b.x, 0.012, PB.b.z);
-      const key = `${PB.score}|${PB.server}|${PB.ph === 'idle'}|${slots().join()}|${PB.botMask}|${PB.dbl}|${botSlots().join()}`;
+      const cdNow = PB.ph === 'serve' && now < PB.readyAt ? Math.ceil((PB.readyAt - now) / 1000) : 0;
+      // go: say who serves, once the 3, 2, 1's done
+      if (!PB.goSaid && PB.ph === 'serve' && now >= PB.readyAt) { PB.goSaid = true; if (PB.mySide >= 0) { const mine = serverSlot() === PB.mySlot; showToast(mine ? 'Go! Your serve: hit the ball' : `Go! ${nameOfSlot(serverSlot())} serves`, { vr: true }); sfx('whistle', 0.5); } }
+      const key = `${cdNow}|${PB.score}|${PB.server}|${PB.ph === 'idle'}|${slots().join()}|${PB.botMask}|${PB.dbl}|${botSlots().join()}`;
       if (key !== scoreKey) { scoreKey = key; drawScore(); }
     };
 
@@ -21614,7 +21956,7 @@ window.addEventListener('error', function (e) {
       if (PB.mySide < 0) return { pkp: [park, parkVer, season, PARKS[park].courtAt || 0, windOn ? 1 : 0, Math.round(windDir * 1000)] };   // (the park, even when you're not playing)
       const b = PB.b, bm = botSlots().reduce((m, sl) => m | (1 << sl), 0);
       const pbt = TH.on ? [r3(TH.p.x), r3(TH.p.y), r3(TH.p.z), r3(throwMesh.quaternion.x), r3(throwMesh.quaternion.y), r3(throwMesh.quaternion.z), r3(throwMesh.quaternion.w)] : null;
-      return { pbt, pkp: [park, parkVer, season, PARKS[park].courtAt || 0, windOn ? 1 : 0, Math.round(windDir * 1000)], pb: [PB.mySide, PB.ver, PB.auth, r3(b.x), r3(b.y), r3(b.z), r3(b.vx), r3(b.vy), r3(b.vz), PHC[PB.ph], PB.server, PB.lastHit, PB.need, PB.bounced ? 1 : 0, PB.hits, PB.score[0], PB.score[1], PB.pointSeq, PB.winner, bm, 0, 0, r3(PB.serveFromZ || 0), r3(b.wx || 0), r3(b.wy || 0), r3(b.wz || 0), PB.mySlot, PB.dbl ? 1 : 0, ...BOTS.flatMap((o) => [r3(o.x), r3(o.z)])] };
+      return { pbt, pkp: [park, parkVer, season, PARKS[park].courtAt || 0, windOn ? 1 : 0, Math.round(windDir * 1000)], pb: [PB.mySide, PB.ver, PB.auth, r3(b.x), r3(b.y), r3(b.z), r3(b.vx), r3(b.vy), r3(b.vz), PHC[PB.ph], PB.server, PB.lastHit, PB.need, PB.bounced ? 1 : 0, PB.hits, PB.score[0], PB.score[1], PB.pointSeq, PB.winner, bm, 0, 0, r3(PB.serveFromZ || 0), r3(b.wx || 0), r3(b.wy || 0), r3(b.wz || 0), PB.mySlot, PB.dbl ? 1 : 0, ...BOTS.flatMap((o) => [r3(o.x), r3(o.z)]), Math.max(0, Math.round(PB.readyAt - performance.now()))] };
     };
     L.readPresence = (rec, pres, st) => {
       const pk = pres.pkp;
@@ -21632,7 +21974,7 @@ window.addEventListener('error', function (e) {
       } else { const gh = ghosts.get(rec.peer); if (gh) gh.t = 0; }
       const a = pres.pb;
       st.pbSide = -1; st.pbSlot = -1;
-      if (!Array.isArray(a) || a.length !== 36 || (a[0] !== 0 && a[0] !== 1) || !Number.isInteger(a[1]) || typeof a[2] !== 'string' || !a.slice(3, 9).every((x) => finite(x) && Math.abs(x) < 60)
+      if (!Array.isArray(a) || (a.length !== 36 && a.length !== 37) || (a[0] !== 0 && a[0] !== 1) || !Number.isInteger(a[1]) || typeof a[2] !== 'string' || !a.slice(3, 9).every((x) => finite(x) && Math.abs(x) < 60)
         || !Number.isInteger(a[26]) || a[26] < 0 || a[26] > 3 || sideOf(a[26]) !== a[0] || !a.slice(28, 36).every((x) => finite(x) && Math.abs(x) < 60)) return;
       const side = a[0], slot = a[26];
       if (slot === PB.mySlot) { if (rec.peer < state.myPeer) { showToast(`${rec.name} took that spot first`); putDown(myPaddle()); leaveCourt(); } else return; }
@@ -21643,8 +21985,11 @@ window.addEventListener('error', function (e) {
         Object.assign(PB.b, { x: a[3], y: a[4], z: a[5], vx: a[6], vy: a[7], vz: a[8], wx: sw(23), wy: sw(24), wz: sw(25) });
         PB.dbl = a[27] === 1;
         // the court went to singles while I was a doubles partner: that spot's gone
-        if (!PB.dbl && PB.mySlot >= 0 && PB.mySlot % 2) { putDown(myPaddle()); leaveCourt(); showToast('They switched to singles'); }
+        if (!PB.dbl && PB.mySlot >= 0 && PB.mySlot % 2) toSingles(true);
         Object.assign(PB, { ver: a[1], auth: a[2], ph: PHN[clamp(a[9] | 0, 0, 3)], server: a[10] ? 1 : 0, lastHit: a[11] | 0, need: a[12] | 0, bounced: a[13] === 1, hits: a[14] | 0, score: [a[15] | 0, a[16] | 0], pointSeq: a[17] | 0, winner: a[18] | 0, serveFromZ: a[22] });
+        // a new game with a 3, 2, 1 going: the same here, and the same "new game" word
+        const left = a.length === 37 && Number.isInteger(a[36]) ? clamp(a[36], 0, READY_MS) : 0;
+        if (left > 0 && PB.ph === 'serve' && PB.score[0] + PB.score[1] === 0) { const fresh = !(PB.readyAt > performance.now()); PB.readyAt = performance.now() + left; if (fresh && PB.mySide >= 0) { PB.goSaid = false; readyToast(); } }
         if (PB.pointSeq > before && PB.mySide >= 0) announce(PB.score[0] > (st.pbS0 || 0) ? 0 : 1, '');
         if (PB.winner >= 0 && !PB.overT) PB.overT = performance.now();
         if (PB.winner < 0) PB.overT = 0;
@@ -21663,9 +22008,9 @@ window.addEventListener('error', function (e) {
       { label: () => `Court: ${(PARKS[park].courtAt || 0) + 1} of ${courtCount()} \u25b8`, show: () => courtCount() > 1, run: () => nextCourt() },
       { label: () => `Wind: ${windOn ? 'on' : 'off'} \u25b8`, show: () => park > 0, run: () => toggleWind() },
       { label: () => (PB.dbl ? 'Doubles \u25b8' : 'Singles \u25b8'), run: () => setDoubles(!PB.dbl) },
-      { label: () => 'New game', show: () => PB.mySide >= 0 && humans().length === 1, run: () => { newGame(); showToast(`New game against the court bots. First to ${WIN}, win by 2`); } },
+      { label: () => (performance.now() < newArmT ? 'Press again: new game' : 'New game'), show: () => PB.mySide >= 0, run: () => newGamePress() },
     ];
-    PB.internals = { setWind, toggleWind, windNow, wind: () => ({ on: windOn, dir: windDir }), sock, sockMesh, sockHead, windBtn, hoopsMade: () => hoopsMade, stripeKick, setCourt, courtOff, crackKick, setSeason, season: () => curSeason(), snow, SEASONS, setPark, park: () => park, parkVer: () => parkVer, PARKS, botHit: (bt, serve) => botHit(bt, serve), TH, throwPaddle, throwStep, throwMesh, ghosts, ballMesh, spinBall, vrPaddle: (dt, steps, b0) => { ballPrev = b0 || null; vrPaddle(dt, steps); }, resetSwing: () => { prevPC = null; }, bounceSpin, airStep, predictLanding, botStep, SPINS, deskHit: (now) => deskHit(now), HL, HW, KITCH, NET_H, paddles, takeSide, takeSlot, setDoubles, slots, botSlots, BOTS, serverSlot, responsible, authFor, homeZ, leaveCourt, newGame, startServe, onHit, onBounce, stepBall, hitBall, aimed, clearNet, flyTo, target, players, botSide, iAmAuth, serveZ };
+    PB.internals = { setWind, toggleWind, windNow, wind: () => ({ on: windOn, dir: windDir }), sock, sockMesh, sockHead, windBtn, hoopsMade: () => hoopsMade, stripeKick, setCourt, courtOff, crackKick, setSeason, season: () => curSeason(), snow, SEASONS, setPark, park: () => park, parkVer: () => parkVer, PARKS, botHit: (bt, serve) => botHit(bt, serve), TH, throwPaddle, throwStep, throwMesh, ghosts, ballMesh, spinBall, vrPaddle: (dt, steps, b0) => { ballPrev = b0 || null; vrPaddle(dt, steps); }, resetSwing: () => { prevPC = null; }, bounceSpin, airStep, predictLanding, botStep, SPINS, deskHit: (now) => deskHit(now), HL, HW, KITCH, NET_H, paddles, takeSide, takeSlot, setDoubles, slots, botSlots, BOTS, serverSlot, responsible, authFor, homeZ, leaveCourt, newGame, startServe, onHit, onBounce, stepBall, hitBall, aimed, clearNet, flyTo, target, players, botSide, iAmAuth, serveZ, newGamePress, moveTo, toSingles, peopleMatch, hittable: (s, sl) => hittable(s, sl), bats, FIELD, firePitch, amBatting, batSwing, fieldW, homeW, netsW, vbTouch, SENIOR, machine, hits: () => ({ hrs, longest, bestTouches }) };
     // End game: start over at 0-0 with whoever's on the court
     ENDGAME.on(L, { shared: true, active: () => PB.mySlot >= 0 && PB.ph !== 'idle', end: () => { if (PB.mySlot < 0) return ''; newGame(); PB.opp = oppKey(); PB.ver += 20; forcePresence(); return 'Starting over at 0-0.'; } });
     return L;
@@ -44258,7 +44603,7 @@ window.addEventListener('error', function (e) {
   function buildPresence() {
     const L = curLevel();
     const inGame = state.mode !== 'menu';
-    const p = { n: state.name, c: state.colorIdx, a: [state.hat, state.face, state.shirt, state.shirtColor], p: inGame ? 1 : 0, lv: state.level, h: null, l: null, r: null, b: [], t: [], s: null, bb: null, dg: null, d: null, dq: null, hx: null, sh: null, pc: null, dr: null, dh: null, lq: null, ls: null, lh: null, sq: null, mq: null, mb: null, bo: null, bp: null, bw: null, ka: null, pz: PRIZE_FX.mask(), bl: BOTLV.mine(L), eg: ENDGAME.mine(L), cm: CAMERA.pres() };
+    const p = { n: state.name, c: state.colorIdx, a: [state.hat, state.face, state.shirt, state.shirtColor], p: inGame ? 1 : 0, lv: state.level, h: null, l: null, r: null, b: [], t: [], s: null, bb: null, dg: null, d: null, dq: null, hx: null, sh: null, pc: null, dr: null, dh: null, lq: null, ls: null, lh: null, sq: null, mq: null, mb: null, bo: null, bp: null, bw: null, ka: null, pz: PRIZE_FX.mask(), fy: null, bl: BOTLV.mine(L), eg: ENDGAME.mine(L), cm: CAMERA.pres() };
     if (inGame) {
       const over = L.publishPose ? L.publishPose() : null;
       if (over) {
@@ -44269,6 +44614,8 @@ window.addEventListener('error', function (e) {
         if (myHands.right.ok) p.r = poseArr(myHands.right.pos, myHands.right.quat);
       }
     }
+    // how far off the ground I am (a jump, a ledge), so my teddy bear jumps with me on friends' screens too
+    if (inGame && dolly.position.y > 0.01) p.fy = r3(Math.min(dolly.position.y, 40));
     for (const b of L.bodies) {
       if (b.owner !== state.myPeer) continue;
       const held = b.held ? (b.held.side === 'left' ? 1 : 2) : 0;
@@ -44336,6 +44683,7 @@ window.addEventListener('error', function (e) {
     }
     rec.pres = pres;
     rec.pz = Number.isInteger(pres.pz) && pres.pz >= 0 && pres.pz < 64 ? pres.pz : 0;
+    rec.fy = Number.isFinite(pres.fy) && pres.fy > 0 && pres.fy < 50 ? pres.fy : 0;
     const look = Array.isArray(pres.a) ? pres.a : [];
     const pick = (v, n) => (Number.isInteger(v) && v >= 0 && v < n ? v : 0);
     setLook(rec, pick(look[0], HATS.length), pick(look[1], FACES.length), pick(look[2], SHIRTS.length), pick(look[3], SHIRT_COLORS.length));

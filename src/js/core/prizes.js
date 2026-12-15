@@ -162,7 +162,7 @@
           if (on && !o[id]) { o[id] = id === 'bear' ? makeBear() : makeRobot(); scene.add(o[id].g); }
           if (!o[id]) continue;
           o[id].g.visible = on;
-          if (on) follow(o[id], rec.cur.h.pos, ry, side, dt, now, 0); else o[id].placed = false;
+          if (on) follow(o[id], rec.cur.h.pos, ry, side, dt, now, rec.fy || 0); else o[id].placed = false;   // (rec.fy: their jump)
         }
         if (show && bit(m, 'crown') && Math.random() < dt * 10) { const a = Math.random() * Math.PI * 2, h = rec.cur.h.pos; spark(_b.set(h.x + Math.cos(a) * 0.4, h.y - Math.random() * 1.1, h.z + Math.sin(a) * 0.4), new V3(0, 0.25, 0), 0.9, 0xffd23f, 0.12); }
       }

@@ -1,7 +1,7 @@
 """v132: wind on and off at College Park and the Senior Center.
 
   - a Wind button by the fence (and a Wind action on screen) at College Park and the Senior Center; not at Sunny Courts
-  - on: a breeze from one direction, 1 to 3.6 m/s and gusting; the windsock swings downwind and lifts with it
+  - on: a breeze from one direction, 0.8 to 3 m/s and gusting; the windsock swings downwind and lifts with it
   - it pushes the ball: the same shot lands well off where it would in still air (and exactly there with it off)
   - falling snow drifts with it
   - everyone at the court shares it (sent with the park, season and court)
@@ -48,7 +48,7 @@ with sync_playwright() as p:
     page.evaluate(f"{I}.setWind(true, Math.PI / 2)"); page.wait_for_timeout(400)     # (blowing toward +x: along the shot)
     w = page.evaluate(f"(() => {{ const W = {I}.windNow(); return [W.x, W.z]; }})()")
     sp = [page.evaluate(f"(() => {{ const W = {I}.windNow(); return Math.hypot(W.x, W.z); }})()") for _ in range(3)]
-    check("on: a breeze of 1 to 3.6 m/s", all(1 <= s <= 3.6 for s in sp) and hud() and "on" in hud(), (sp, hud()))
+    check("on: a breeze of 0.8 to 3 m/s", all(0.8 <= s <= 3.0 for s in sp) and hud() and "on" in hud(), (sp, hud()))
     page.wait_for_timeout(600)
     sock = page.evaluate(f"(() => {{ const I = {I}; return {{ vis: I.sock.visible, lift: I.sockMesh.rotation.z + Math.PI / 2, yaw: I.sockHead.rotation.y }}; }})()")
     check("the windsock lifts and points downwind", sock["vis"] and sock["lift"] > 0.3 and abs(math.atan2(math.sin(sock["yaw"]), math.cos(sock["yaw"]))) < 0.5, sock)

@@ -627,6 +627,10 @@
       {
         id: 'senior', name: 'Senior Center', natural: 2, court: [0x2e5cb4, 0x3868c0], bounds: { minX: -150, maxX: 105, minZ: -105, maxZ: 100 },
         ballSlots: [[22, -32], [26, -34], [24, -30]],
+        // free play (see pickleball.js): volleyballs on the two sand courts (each court's middle, under its net), and
+        // batting at the diamond: home plate and the way to second base, as buildSenior draws them (X0 - 16, X0 - 46)
+        vball: [[-27, -8], [-27, 8]],
+        field: { home: [-57, -18], dirA: -Math.PI * 0.75 },
         env: {
           sky: skyTexture([[0, '#3a82d8'], [0.45, '#78b2ea'], [0.8, '#c8e0f2'], [1, '#eef2f2']]),
           bg: 0xa8d0f0, fog: [0xc4dcee, 80, 240], hemi: [0xf0f4ff, 0x6a7a4a, 0.75],

@@ -3,7 +3,7 @@
   function buildPresence() {
     const L = curLevel();
     const inGame = state.mode !== 'menu';
-    const p = { n: state.name, c: state.colorIdx, a: [state.hat, state.face, state.shirt, state.shirtColor], p: inGame ? 1 : 0, lv: state.level, h: null, l: null, r: null, b: [], t: [], s: null, bb: null, dg: null, d: null, dq: null, hx: null, sh: null, pc: null, dr: null, dh: null, lq: null, ls: null, lh: null, sq: null, mq: null, mb: null, bo: null, bp: null, bw: null, ka: null, pz: PRIZE_FX.mask(), bl: BOTLV.mine(L), eg: ENDGAME.mine(L), cm: CAMERA.pres() };
+    const p = { n: state.name, c: state.colorIdx, a: [state.hat, state.face, state.shirt, state.shirtColor], p: inGame ? 1 : 0, lv: state.level, h: null, l: null, r: null, b: [], t: [], s: null, bb: null, dg: null, d: null, dq: null, hx: null, sh: null, pc: null, dr: null, dh: null, lq: null, ls: null, lh: null, sq: null, mq: null, mb: null, bo: null, bp: null, bw: null, ka: null, pz: PRIZE_FX.mask(), fy: null, bl: BOTLV.mine(L), eg: ENDGAME.mine(L), cm: CAMERA.pres() };
     if (inGame) {
       const over = L.publishPose ? L.publishPose() : null;
       if (over) {
@@ -14,6 +14,8 @@
         if (myHands.right.ok) p.r = poseArr(myHands.right.pos, myHands.right.quat);
       }
     }
+    // how far off the ground I am (a jump, a ledge), so my teddy bear jumps with me on friends' screens too
+    if (inGame && dolly.position.y > 0.01) p.fy = r3(Math.min(dolly.position.y, 40));
     for (const b of L.bodies) {
       if (b.owner !== state.myPeer) continue;
       const held = b.held ? (b.held.side === 'left' ? 1 : 2) : 0;
@@ -81,6 +83,7 @@
     }
     rec.pres = pres;
     rec.pz = Number.isInteger(pres.pz) && pres.pz >= 0 && pres.pz < 64 ? pres.pz : 0;
+    rec.fy = Number.isFinite(pres.fy) && pres.fy > 0 && pres.fy < 50 ? pres.fy : 0;
     const look = Array.isArray(pres.a) ? pres.a : [];
     const pick = (v, n) => (Number.isInteger(v) && v >= 0 && v < n ? v : 0);
     setLook(rec, pick(look[0], HATS.length), pick(look[1], FACES.length), pick(look[2], SHIRTS.length), pick(look[3], SHIRT_COLORS.length));

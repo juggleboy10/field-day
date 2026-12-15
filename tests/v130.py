@@ -64,7 +64,7 @@ with sync_playwright() as p:
     page.wait_for_timeout(600); page.keyboard.press("KeyE"); page.wait_for_timeout(800)
     ws1 = page.evaluate(f"{L}.walkSpeed")
     print("  walking speed off the court / in a game:", ws0, ws1)
-    check("you walk about twice as fast when you're not in a game", ws0 >= 6 and ws1 <= 3.1, (ws0, ws1))
+    check("you walk about 1.75 times as fast when you're not in a game", 5 <= ws0 <= 5.5 and ws1 <= 3.1, (ws0, ws1))
     page.keyboard.press("KeyE"); page.wait_for_timeout(600)
     page.evaluate(f"(() => {{ const PB = {L}.pb; if (PB.mySide >= 0) {I}.leaveCourt(); PB.ph = 'idle'; }})()")
     page.evaluate("__fd.dolly.position.set(-14.6, 0, -30); __fd.state.yaw = Math.PI; __fd.state.pitch = 0;"); page.wait_for_timeout(300)
