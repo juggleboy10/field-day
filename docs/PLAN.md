@@ -312,6 +312,16 @@ The kit provides:
 - v133: the headset panel (VR_TOAST) shows only what matters in VR: `showToast` sends a message there only if it reads
   as a new record, a best or a game's end (`VR_WORTHY`), or if `opts.vr` is true; ANNOUNCE's big banners go there only
   for a result (win / lose / draw), not the countdown, GO or a boss's arrival. `tests/v133.py`; v115, v116, v124 updated.
+- v134: pickleball with two people. A friend joining (no game between people going) starts a fresh 0-0 game with a
+  3 s countdown (`PB.readyAt`, sent as pb[36] = ms left; `hittable` and the bot server wait for it), then "Go! Your
+  serve". `peopleMatch` only counts once a point's been played or a rally is on, so singles / doubles can switch at
+  0-0; going to singles moves a doubles partner to the open end (`toSingles` / `moveTo`, turning the VR room round).
+  A New game button by the net post (and the HUD), pressed twice when people are playing. Off-court walk 5.25 / 4.5
+  (about 1.75x); wind 0.8-3 m/s. Presence `fy` (how far off the ground you are) so friends' copies of your bear jump.
+  Senior Center free play: 4 volleyballs (`vball` in its park entry; hands in VR, walk under in a browser, the net is
+  solid, touches in a row) and batting at the diamond (`field`: 2 bats by home, a pitching machine on the mound, the
+  Sandlot browser swing in the diamond's own frame, `FIELD`), made up front after its basketballs.
+  `tests/v134.py`; v130, v131, v132 updated.
 - Not yet: games don't all keep everything a new referee needs in their shared state (timers, bot plans). Each game's
   move onto the kit (2.5) checks that with a referee hand-over in its two-page test.
 
